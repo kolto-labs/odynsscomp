@@ -12,6 +12,10 @@ license.workspace = true
 keywords.workspace = true
 categories.workspace = true
 
+[lib]
+name = "odynsscomp_cli"
+path = "src/lib.rs"
+
 [[bin]]
 name = "odynsscomp"
 path = "src/main.rs"
