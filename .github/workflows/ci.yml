@@ -80,21 +80,25 @@ jobs:
         with:
           workspaces: odynsscomp
 
-      # Builds a crate outside the workspace that depends on the library the
-      # way OdyPatcher will, and calls the public API. Catches a private type
-      # leaking into a signature, or a rename that breaks consumers.
+      # Builds a crate outside the workspace that depends on both `odynsscomp`
+      # and the backwards-compatible `bionsscomp` shim the way OdyPatcher or
+      # legacy dependents will, and calls the public API.
       - name: Build a consumer crate against the library
         run: |
           cargo new --bin consumer
           cd consumer
           cat >> Cargo.toml <<'EOF'
           odynsscomp = { path = "../odynsscomp/crates/odynsscomp" }
+          bionsscomp = { path = "../odynsscomp/crates/bionsscomp" }
           EOF
           cat > src/main.rs <<'EOF'
           use odynsscomp::{compile, CompileOptions, Game, NwScript, OptimizationLevel};
 
           fn main() {
               let nwscript = NwScript::empty(Game::K2);
+              let compat_game: odynsscomp::Game = bionsscomp::Game::K2;
+              assert_eq!(nwscript.game(), compat_game);
+
               let options = CompileOptions::new(&nwscript)
                   .with_include_path("scripts")
                   .with_optimization(OptimizationLevel::Basic)
@@ -102,10 +106,10 @@ jobs:
 
               assert_eq!(options.game(), Game::K2);
 
-              match compile("void main() { }", &options) {
-                  Ok(bytes) => println!("compiled {} bytes", bytes.len()),
-                  Err(error) => println!("{error}"),
-              }
+              let direct = compile("void main() { }", &options).expect("odynsscomp compile");
+              let compat = bionsscomp::compile("void main() { }", &options).expect("bionsscomp shim compile");
+              assert_eq!(direct, compat);
+              println!("compiled {} bytes", direct.len());
           }
           EOF
           cargo run

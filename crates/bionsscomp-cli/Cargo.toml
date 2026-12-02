@@ -1,0 +1,20 @@
+[package]
+name = "bionsscomp-cli"
+description = "Backwards-compatibility CLI shim for odynsscomp (legacy binary name)"
+readme = "../../README.md"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+homepage.workspace = true
+repository.workspace = true
+license.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[[bin]]
+name = "bionsscomp"
+path = "src/main.rs"
+
+[dependencies]
+odynsscomp-cli = { version = "1.0.0", path = "../odynsscomp-cli" }

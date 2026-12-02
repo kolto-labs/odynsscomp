@@ -1,0 +1,20 @@
+[package]
+name = "bionsscomp"
+description = "Backwards-compatibility shim for odynsscomp (legacy crate name)"
+readme = "../../README.md"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+homepage.workspace = true
+repository.workspace = true
+license.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[lib]
+name = "bionsscomp"
+path = "src/lib.rs"
+
+[dependencies]
+odynsscomp = { version = "1.0.0", path = "../odynsscomp" }
