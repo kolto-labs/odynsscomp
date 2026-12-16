@@ -19,7 +19,7 @@ dependencies = [
 [[package]]
 name = "kotor-ncs-isa"
 version = "0.2.0"
-source = "git+https://github.com/kolto-labs/kotor-formats?tag=v0.4.0#873c31b5f8e32a94b61d9fcbda0b2453f14fe001"
+source = "git+https://github.com/kolto-labs/bioware-formats?tag=v0.4.0#873c31b5f8e32a94b61d9fcbda0b2453f14fe001"
 
 [[package]]
 name = "odynsscomp"
