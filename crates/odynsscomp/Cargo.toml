@@ -25,4 +25,4 @@ path = "src/lib.rs"
 # vocabularies against it so the two cannot drift apart. A dev-dependency
 # does not reach consumers, so they still inherit nothing.
 [dev-dependencies]
-kotor-ncs-isa = { git = "https://github.com/kolto-labs/kotor-formats", tag = "v0.3.0" }
+kotor-ncs-isa = { git = "https://github.com/kolto-labs/kotor-formats", tag = "v0.4.0" }
