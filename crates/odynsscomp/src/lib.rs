@@ -71,6 +71,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub struct CompileOptions<'a> {
     nwscript: &'a NwScript,
     include_paths: Vec<PathBuf>,
+    restrict_includes: bool,
     optimization: OptimizationLevel,
     source_name: String,
 }
@@ -81,6 +82,7 @@ impl<'a> CompileOptions<'a> {
         CompileOptions {
             nwscript,
             include_paths: Vec::new(),
+            restrict_includes: false,
             optimization: OptimizationLevel::None,
             source_name: "<memory>".to_string(),
         }
@@ -91,6 +93,13 @@ impl<'a> CompileOptions<'a> {
     /// Directories are searched in the order they are added.
     pub fn with_include_path(mut self, directory: impl Into<PathBuf>) -> Self {
         self.include_paths.push(directory.into());
+        self
+    }
+
+    /// Limit includes to relative paths contained by their search directories.
+    /// Useful for compiling sources staged by a caller from an archive.
+    pub fn with_restricted_includes(mut self) -> Self {
+        self.restrict_includes = true;
         self
     }
 
@@ -135,6 +144,7 @@ impl<'a> CompileOptions<'a> {
 
     fn include_resolver(&self) -> preprocessor::IncludeResolver {
         let mut resolver = preprocessor::IncludeResolver::new();
+        resolver.restrict_includes(self.restrict_includes);
         for directory in &self.include_paths {
             resolver.push_path(directory.clone());
         }
