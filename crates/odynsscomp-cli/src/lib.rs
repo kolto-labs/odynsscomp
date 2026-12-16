@@ -32,6 +32,7 @@ Usage:
   -g, --game <1|2>       Which game to compile for. Defaults to 1.
   -n, --nwscript <file>  Path to that game's nwscript.nss.
   -i, --include <dir>    Directory to search for included scripts.
+      --restrict-includes  Keep includes inside their search directories.
                          Repeat the flag to add more.
   -O, --optimize         Fold constants and drop unreachable code.
   -h, --help             Show this help.
@@ -88,6 +89,9 @@ fn run(job: Job) -> Result<(), String> {
     for directory in &job.include_paths {
         options = options.with_include_path(directory.clone());
     }
+    if job.restrict_includes {
+        options = options.with_restricted_includes();
+    }
     if job.optimize {
         options = options.with_optimization(OptimizationLevel::Basic);
     }
@@ -135,6 +139,7 @@ struct Job {
     game: Game,
     nwscript: Option<PathBuf>,
     include_paths: Vec<PathBuf>,
+    restrict_includes: bool,
     optimize: bool,
 }
 
@@ -177,6 +182,7 @@ impl Args {
                 }
                 "-n" | "--nwscript" => job.nwscript = Some(PathBuf::from(next("--nwscript")?)),
                 "-i" | "--include" => job.include_paths.push(PathBuf::from(next("--include")?)),
+                "--restrict-includes" => job.restrict_includes = true,
                 "-O" | "--optimize" => job.optimize = true,
                 other if other.starts_with('-') && other.len() > 1 => {
                     return Err(format!("Error: unrecognized option \"{other}\""));

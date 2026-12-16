@@ -211,6 +211,7 @@ impl SourceMap {
 #[derive(Debug, Clone, Default)]
 pub struct IncludeResolver {
     search_paths: Vec<PathBuf>,
+    restrict_includes: bool,
 }
 
 impl IncludeResolver {
@@ -222,6 +223,10 @@ impl IncludeResolver {
     /// Adds a directory to the end of the search path.
     pub fn push_path(&mut self, directory: impl Into<PathBuf>) {
         self.search_paths.push(directory.into());
+    }
+
+    pub(crate) fn restrict_includes(&mut self, enabled: bool) {
+        self.restrict_includes = enabled;
     }
 
     /// Returns the search path in order.
@@ -244,6 +249,9 @@ impl IncludeResolver {
     /// part is a deliberate divergence: the reference compiler runs on a
     /// case-insensitive filesystem, and mod source relies on it.
     pub fn resolve_from(&self, directory: Option<&Path>, name: &str) -> Option<PathBuf> {
+        if self.restrict_includes && !is_local_include_name(name) {
+            return None;
+        }
         let relative = include_relative_path(name);
         if relative.as_os_str().is_empty() {
             return None;
@@ -252,7 +260,20 @@ impl IncludeResolver {
         directory
             .into_iter()
             .chain(self.search_paths.iter().map(PathBuf::as_path))
-            .find_map(|base| find_file(base, &relative))
+            .find_map(|base| {
+                let found = find_file(base, &relative)?;
+                if !self.restrict_includes {
+                    return Some(found);
+                }
+                let base = if base.as_os_str().is_empty() {
+                    Path::new(".")
+                } else {
+                    base
+                };
+                let base = base.canonicalize().ok()?;
+                let found = found.canonicalize().ok()?;
+                found.starts_with(base).then_some(found)
+            })
     }
 }
 
@@ -538,6 +559,15 @@ fn strip_include_extension(name: &str) -> &str {
     }
 }
 
+fn is_local_include_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with(['/', '\\'])
+        && !name.contains([':', '\0'])
+        && name
+            .split(['/', '\\'])
+            .all(|part| !matches!(part, "" | "." | ".."))
+}
+
 /// Turns an include name into a relative path with a `.nss` extension.
 fn include_relative_path(name: &str) -> PathBuf {
     let stripped = strip_include_extension(name);
@@ -811,6 +841,21 @@ mod tests {
             include_relative_path("inc_a.nss"),
             PathBuf::from("inc_a.nss")
         );
+    }
+
+    #[test]
+    fn restricted_include_names_stay_relative_on_all_hosts() {
+        assert!(is_local_include_name("shared\\helper.nss"));
+        assert!(is_local_include_name("shared/helper"));
+        for name in [
+            "../outside",
+            "shared\\..\\outside",
+            "/absolute",
+            "\\rooted",
+            "C:\\absolute",
+        ] {
+            assert!(!is_local_include_name(name), "{name}");
+        }
     }
 
     #[test]

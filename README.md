@@ -74,6 +74,7 @@ odynsscomp --game 2 --nwscript /path/to/tsl/nwscript.nss \
 | `-g`, `--game <1\|2>` | Which game to compile for. Defaults to 1. |
 | `-n`, `--nwscript <file>` | Path to that game's `nwscript.nss`. |
 | `-i`, `--include <dir>` | Directory to search for included scripts. Repeat to add more. |
+| `--restrict-includes` | Keep include lookups within their search directories. Use this for sources staged from game archives. |
 | `-O`, `--optimize` | Fold constants and drop unreachable code. |
 
 With no `--nwscript`, the CLI looks for `nwscript.nss` next to its own binary,
