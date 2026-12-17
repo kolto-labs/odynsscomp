@@ -75,10 +75,79 @@ odynsscomp --game 2 --nwscript /path/to/tsl/nwscript.nss \
 | `-n`, `--nwscript <file>` | Path to that game's `nwscript.nss`. |
 | `-i`, `--include <dir>` | Directory to search for included scripts. Repeat to add more. |
 | `--restrict-includes` | Keep include lookups within their search directories. Use this for sources staged from game archives. |
-| `-O`, `--optimize` | Fold constants and drop unreachable code. |
+| `-O`, `--optimize` | Accepted for compatibility. Leaves the output unchanged. |
 
 With no `--nwscript`, the CLI looks for `nwscript.nss` next to its own binary,
 the way the original compiler did.
+
+## Reuse a compiler process
+
+For repeated compiles against one game and one self-contained routine table,
+start a local child process with binary pipes for stdin and stdout.
+
+```sh
+odynsscomp --session --game 2 --nwscript /path/to/tsl/nwscript.nss -i ./scripts
+```
+
+The process reads the table once and emits `ODYNSSCOMP_SESSION_1` followed by
+LF on stdout. Send one absolute UTF-8 source path per line. To compile a staged
+candidate with the original sibling directory in scope, append a tab and that
+absolute directory before LF. Paths cannot contain tabs, CR, LF or NUL.
+Requests are limited to 65,536 bytes including LF.
+
+Each response starts with `OK <size>` or `ERR <size>` and LF. Read exactly
+`size` bytes (decimal) of raw NCS or UTF-8 diagnostics, respectively. The next
+response starts immediately after those bytes. Each response is flushed. An
+ordinary compile error leaves the session usable. Startup errors and invalid
+transport frames can terminate it with diagnostics on stderr. Close stdin to
+exit. No NCS file is written by the session.
+
+The source and all includes are read anew for each request. The including
+file's directory is searched first, followed by the main source directory,
+the optional per-request directory and the ordered `-i` roots. Sessions always
+enable `--restrict-includes`. Restart the process after changing the routine
+table. Keep paths and inputs under the caller's control, as with the regular
+file-based CLI.
+
+## Scan a source tree without a routine table
+
+Run the syntax scanner on a tree containing game-specific subdirectories. For
+example, if `k1` and `k2` each have an `includes` directory, run
+
+```sh
+cargo run --release --locked -p odynsscomp --example scan_syntax -- \
+  ./scripts k1=k1/includes k2=k2/includes > syntax.jsonl
+```
+
+Each optional `subtree=include_directory` adds a search directory for that
+subtree. Paths are relative to the scan root. Lookup starts beside the including
+file, then checks the main source directory and matching mappings in order.
+The scanner rejects symlinks and ASCII case collisions. It assumes the four
+stock KotOR engine types and never emits bytecode.
+
+The JSON lines give each source path, the first failing stage or `parsed`,
+diagnostic counts, first error and ordered expanded include paths. Expansion
+failures leave the include list empty. Syntax errors are data in the output.
+Check the exit status for setup or file errors before consuming it.
+
+## Compare a sparse set of source changes
+
+Run this example with an unmodified game-specific NSS tree and a separate
+folder containing edited files at the same relative paths.
+
+```sh
+cargo run --release --locked -p odynsscomp --example verify_pairs -- \
+  /tmp/base/K1 /tmp/edits/K1 /tmp/recovered/K1/nwscript.nss 1 Data/scripts.bif
+```
+
+The last two arguments select the game and the global include folder
+relative to the original tree. An optional final argument names another
+include root. Use a trusted self-contained table. Both builds resolve
+includes against the original environment, so check changes to shared
+headers by rebuilding all consumers separately. JSONL rows report sizes,
+zero-based first differing bytes and compile errors. Check every row, as
+successful execution only indicates a completed comparison. Here `exact`
+means complete byte equality between the two local builds.
 
 ## Why you have to supply `nwscript.nss`
 
