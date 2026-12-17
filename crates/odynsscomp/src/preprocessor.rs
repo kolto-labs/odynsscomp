@@ -225,7 +225,8 @@ impl IncludeResolver {
         self.search_paths.push(directory.into());
     }
 
-    pub(crate) fn restrict_includes(&mut self, enabled: bool) {
+    /// Restrict includes to relative names resolved within their search directories.
+    pub fn restrict_includes(&mut self, enabled: bool) {
         self.restrict_includes = enabled;
     }
 

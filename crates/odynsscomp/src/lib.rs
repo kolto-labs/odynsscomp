@@ -185,10 +185,17 @@ pub fn compile_detailed(
     source: &str,
     options: &CompileOptions<'_>,
 ) -> Result<Compilation, CompileError> {
-    let origin = PathBuf::from(options.source_name());
+    compile_at(source, options, Path::new(options.source_name()))
+}
+
+fn compile_at(
+    source: &str,
+    options: &CompileOptions<'_>,
+    origin: &Path,
+) -> Result<Compilation, CompileError> {
     let resolver = options.include_resolver();
 
-    let mut expansion = preprocessor::expand(source, &origin, &resolver)?;
+    let mut expansion = preprocessor::expand(source, origin, &resolver)?;
     let mut warnings = expansion.warnings.clone();
 
     // A script never includes `nwscript.nss`, so the engine structure names it
@@ -260,12 +267,9 @@ pub fn compile_file(
     if let Some(directory) = path.parent() {
         options.include_paths.insert(0, directory.to_path_buf());
     }
-    options.source_name = path
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| path.display().to_string());
-
-    compile(&source, &options)
+    // Preserve the full origin for include resolution. Passing only a basename
+    // lets an unrelated header in the caller's working directory win.
+    compile_at(&source, &options, path).map(|compilation| compilation.ncs)
 }
 
 #[cfg(test)]
