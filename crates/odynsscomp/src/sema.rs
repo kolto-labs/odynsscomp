@@ -612,7 +612,9 @@ fn gather_expr(
         Expr::Call {
             callee, arguments, ..
         } => {
-            for argument in arguments {
+            // NCS pushes the rightmost argument first. Discover nested helpers
+            // in that order too, or their JSR destinations and bodies trade places.
+            for argument in arguments.iter().rev() {
                 gather_expr(analyzed, argument, order, seen);
             }
             let Expr::Name { name, .. } = callee.as_ref() else {
@@ -696,6 +698,21 @@ mod tests {
             .map(|index| analyzed.functions[*index].name.as_str())
             .collect();
         assert_eq!(names, vec!["main", "Inner", "Outer"]);
+    }
+
+    #[test]
+    fn sibling_calls_follow_the_stack_order_and_emit_once() {
+        let analyzed = analyze_source(
+            "int Left() { return 1; } int Right() { return 2; } \
+             void Outer(int a, int b) { } \
+             void main() { Outer(Left(), Right()); Outer(Right(), Left()); }",
+        );
+        let names: Vec<_> = analyzed
+            .emit_order
+            .iter()
+            .map(|index| analyzed.functions[*index].name.as_str())
+            .collect();
+        assert_eq!(names, vec!["main", "Right", "Left", "Outer"]);
     }
 
     #[test]
