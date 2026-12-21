@@ -10,7 +10,8 @@
 //! Longer options are added on top for the things the original guessed at,
 //! chiefly which game to compile for and where `nwscript.nss` lives.
 
-use std::path::PathBuf;
+use std::io::{self, BufRead, Read, Write};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use odynsscomp::{compile_file, CompileOptions, Game, NwScript, OptimizationLevel};
@@ -22,6 +23,7 @@ fn format_usage(program_name: &str) -> String {
 
 Usage:
   {program_name} [-cd] infile [-o outfile]
+  {program_name} --session --game <1|2> --nwscript <file> [-i <dir> ...]
 
   infile   - name of the input file.
   outfile  - name of the output file.
@@ -32,9 +34,11 @@ Usage:
   -g, --game <1|2>       Which game to compile for. Defaults to 1.
   -n, --nwscript <file>  Path to that game's nwscript.nss.
   -i, --include <dir>    Directory to search for included scripts.
-      --restrict-includes  Keep includes inside their search directories.
                          Repeat the flag to add more.
-  -O, --optimize         Fold constants and drop unreachable code.
+      --restrict-includes  Keep includes inside their search directories.
+      --session          Compile absolute source paths from stdin using the
+                         framed binary protocol. Implies --restrict-includes.
+  -O, --optimize         Accepted for compatibility. Leaves the output unchanged.
   -h, --help             Show this help.
   -v, --version          Show the version.
 
@@ -83,6 +87,28 @@ fn run(job: Job) -> Result<(), String> {
             .ok_or_else(|| "Error: unable to locate nwscript.nss. Pass --nwscript.".to_string())?,
     };
 
+    if job.session {
+        // The engine table has its own preprocessor. It is not covered by
+        // restricted source lookups, so require a self-contained table.
+        let bytes = std::fs::read(&nwscript_path)
+            .map_err(|err| format!("{}: {err}", nwscript_path.display()))?;
+        let source = odynsscomp::preprocessor::decode_source(&bytes);
+        if source.lines().any(|line| {
+            line.trim_start_matches(|c: char| !c.is_ascii_graphic())
+                .starts_with("#include")
+        }) {
+            return Err("Error: --session requires a self-contained nwscript.nss".into());
+        }
+        let table = NwScript::from_source(job.game, source).map_err(|err| err.to_string())?;
+        return session(
+            &table,
+            &job.include_paths,
+            job.optimize,
+            io::stdin().lock(),
+            io::stdout().lock(),
+        )
+        .map_err(|err| format!("Error: compiler session: {err}"));
+    }
     let nwscript = NwScript::load(job.game, &nwscript_path).map_err(|error| error.to_string())?;
 
     let mut options = CompileOptions::new(&nwscript);
@@ -107,6 +133,77 @@ fn run(job: Job) -> Result<(), String> {
 
     println!("Compiled {} to {}", job.input.display(), output.display());
     Ok(())
+}
+
+/// One request per line. A fixed-size prefix would also work, but source paths
+/// are easy to generate from a file list. Only payloads need binary framing.
+fn session(
+    table: &NwScript,
+    roots: &[PathBuf],
+    optimize: bool,
+    mut input: impl BufRead,
+    mut output: impl Write,
+) -> io::Result<()> {
+    const MAX_LINE: u64 = 65536;
+    writeln!(output, "ODYNSSCOMP_SESSION_1")?;
+    output.flush()?;
+    let mut line = String::new();
+    loop {
+        line.clear();
+        let read = input.by_ref().take(MAX_LINE + 1).read_line(&mut line)?;
+        if read == 0 {
+            return Ok(());
+        }
+        if read as u64 > MAX_LINE || !line.ends_with('\n') {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "unterminated or oversized request",
+            ));
+        }
+        let request = line
+            .trim_end_matches('\n')
+            .strip_suffix('\r')
+            .unwrap_or_else(|| line.trim_end_matches('\n'));
+        let (tag, payload) = match compile_request(table, roots, optimize, request) {
+            Ok(bytes) => ("OK", bytes),
+            Err(message) => ("ERR", message.into_bytes()),
+        };
+        writeln!(output, "{tag} {}", payload.len())?;
+        output.write_all(&payload)?;
+        output.flush()?;
+    }
+}
+
+fn compile_request(
+    table: &NwScript,
+    roots: &[PathBuf],
+    optimize: bool,
+    request: &str,
+) -> Result<Vec<u8>, String> {
+    let (source, local) = match request.split_once('\t') {
+        Some((source, dir)) => (source, Some(Path::new(dir))),
+        None => (request, None),
+    };
+    if request.contains(['\r', '\0'])
+        || !Path::new(source).is_absolute()
+        || local.is_some_and(|p| !p.is_absolute() || p.to_string_lossy().contains('\t'))
+    {
+        return Err(
+            "expected absolute source path and optional tab-separated absolute include directory"
+                .into(),
+        );
+    }
+    let mut opts = CompileOptions::new(table).with_restricted_includes();
+    if optimize {
+        opts = opts.with_optimization(OptimizationLevel::Basic);
+    }
+    if let Some(dir) = local {
+        opts = opts.with_include_path(dir);
+    }
+    for dir in roots {
+        opts = opts.with_include_path(dir);
+    }
+    compile_file(source, &opts).map_err(|err| err.to_string())
 }
 
 /// Looks for `nwscript.nss` beside the running binary.
@@ -141,6 +238,7 @@ struct Job {
     include_paths: Vec<PathBuf>,
     restrict_includes: bool,
     optimize: bool,
+    session: bool,
 }
 
 impl Args {
@@ -183,6 +281,7 @@ impl Args {
                 "-n" | "--nwscript" => job.nwscript = Some(PathBuf::from(next("--nwscript")?)),
                 "-i" | "--include" => job.include_paths.push(PathBuf::from(next("--include")?)),
                 "--restrict-includes" => job.restrict_includes = true,
+                "--session" => job.session = true,
                 "-O" | "--optimize" => job.optimize = true,
                 other if other.starts_with('-') && other.len() > 1 => {
                     return Err(format!("Error: unrecognized option \"{other}\""));
@@ -200,7 +299,16 @@ impl Args {
             }
         }
 
-        job.input = input.ok_or_else(|| "Error: no input file".to_string())?;
+        if job.session {
+            if input.is_some() || job.output.is_some() {
+                return Err(
+                    "Error: --session reads requests on stdin and writes responses to stdout"
+                        .into(),
+                );
+            }
+        } else {
+            job.input = input.ok_or_else(|| "Error: no input file".to_string())?;
+        }
         Ok(Args::Compile(job))
     }
 }
